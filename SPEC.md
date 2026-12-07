@@ -41,3 +41,23 @@ Settings window, preferences, history, maps, analytics, auto-update.
 - Missing location: if `ip` is present, never show Offline. Place label = first nonblank of city, region, country full name; else "Location unavailable". IP and Copy keep working.
 - Bogon: if ipinfo returns `"bogon": true`, show the offline/error display and disable Copy.
 - `LICENSE` (MIT, "Copyright (c) 2026 navidzrr") at repo root, and copied into the zip next to the app.
+
+## v0.2.0: DNS leak dot
+- Service: bash.ws. 1) GET https://bash.ws/id -> id (plain text). 2) Resolve 3 hostnames `1.<id>.bash.ws`, `2.<id>.bash.ws`,
+  `3.<id>.bash.ws` via the system resolver (getaddrinfo / CFHost on a background queue; failures to resolve are expected and fine).
+  3) GET https://bash.ws/dnsleak/test/<id>?json -> array of {ip,country,country_name,asn,org,type}; keep entries with type "dns".
+  Use the same ephemeral URLSession. Timeout 10s total.
+- Runs only when a VPN is detected (existing isVPN), at launch after the IP lookup and after each IP refresh that follows a
+  network change. Manual "Retest" in the dropdown. Not on the 5-minute timer.
+- Rule: GREEN if there is at least one dns entry and EVERY dns entry's country (case-insensitive) == ipinfo country. Else RED.
+- Menu bar: flag, then a small filled dot (8pt circle, systemGreen / systemRed), then city. No dot when: no VPN, test not run
+  yet, test running, test failed. Clear the dot immediately on network change.
+- Dropdown: new section under the org line, above the separator:
+  - No VPN: "DNS: no VPN detected" (secondary color).
+  - Running: "DNS: testing…"
+  - Done: "DNS: same country as VPN" or "DNS: different country from VPN", plus up to 3 rows grouped by org:
+    "<org> · <country_name> (<count>)", and a "Retest" button.
+  - Failed: "DNS: test unavailable" + "Retest".
+- Accessibility: status item accessibilityLabel includes "DNS matches VPN country" / "DNS differs from VPN country".
+- README privacy: add "When a VPN is detected, a DNS test contacts bash.ws."
+- Version 0.2.0.

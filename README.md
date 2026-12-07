@@ -24,7 +24,7 @@ Requires macOS 13 or later and the Xcode Command Line Tools. Run `./build.sh`.
 
 ## Privacy
 
-ipglance sends your public IP to ipinfo.io over HTTPS to look up your location. ipglance collects or stores no other data.
+ipglance sends your public IP to ipinfo.io over HTTPS to look up your location. When a VPN is detected, a DNS test contacts bash.ws. ipglance stores no lookup data.
 
 ## License
 
