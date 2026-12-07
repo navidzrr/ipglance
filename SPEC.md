@@ -5,7 +5,7 @@ Single file `Sources/main.swift` (AppKit, no dependencies, no Xcode project). A 
 
 ## Menu bar item (chosen design: option B)
 - Normal: country flag + city, e.g. `🇺🇸 Ashburn`. Flag = regional-indicator emoji from the 2-letter country code.
-- The flag is drawn larger than the city text: attributedTitle, flag at ~17pt, city at the normal menu bar font,
+- The flag is drawn larger than the city text: attributedTitle, flag at 19pt, city at 15pt menu bar font,
   flag vertically centered with the text (use baselineOffset if needed). Must not make the menu bar item taller.
 - No icon in the menu bar besides the flag (no lock for VPN). VPN/hosting detection (ipinfo `org` contains,
   case-insensitive: "hosting", "datacamp", "m247", "vpn", "digitalocean", "ovh", "hetzner", "amazon",

@@ -191,9 +191,9 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func show(_ info: IPInfo?) {
         self.info = info
         let title = info?.city ?? "Offline"
-        let cityFont = NSFont.menuBarFont(ofSize: 0)
+        let cityFont = NSFont.menuBarFont(ofSize: 15)
         if let info {
-            let flagFont = NSFont.systemFont(ofSize: 17)
+            let flagFont = NSFont.systemFont(ofSize: 19)
             let statusTitle = NSMutableAttributedString(string: info.flag, attributes: [
                 .font: flagFont,
                 .baselineOffset: (cityFont.capHeight - flagFont.capHeight) / 2,
