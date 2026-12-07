@@ -4,19 +4,30 @@ import ServiceManagement
 
 private struct IPInfo: Decodable {
     let ip: String
-    let city: String
+    let city: String?
     let region: String?
-    let country: String
+    let country: String?
     let org: String?
+    let bogon: Bool?
 
-    var flag: String {
-        let code = country.uppercased().utf8
-        guard code.count == 2, code.allSatisfy({ (65...90).contains($0) }) else { return "🌐" }
+    var flag: String? {
+        guard let code = nonblank(country)?.uppercased().utf8,
+              code.count == 2, code.allSatisfy({ (65...90).contains($0) }) else { return nil }
         return String(String.UnicodeScalarView(code.compactMap { UnicodeScalar(127397 + Int($0)) }))
     }
 
-    var countryName: String {
-        Locale.current.localizedString(forRegionCode: country) ?? country
+    var locationParts: [String] {
+        let countryName = nonblank(country).map { Locale.current.localizedString(forRegionCode: $0) ?? $0 }
+        return [nonblank(region), countryName].compactMap { $0 }
+    }
+
+    var placeName: String {
+        nonblank(city) ?? locationParts.first ?? "Location unavailable"
+    }
+
+    private func nonblank(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        return trimmed
     }
 
     var isVPN: Bool {
@@ -109,6 +120,9 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         fetch()
     }
 
+    private let session = URLSession(configuration: .ephemeral) // ephemeral: nothing about the lookup is written to disk
+
+
     private func fetch() {
         request?.cancel()
         let endpoint = URL(string: "https://ipinfo.io/json")!
@@ -116,13 +130,13 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         lastRequest = clock.now
         request = Task {
             do {
-                let (data, response) = try await URLSession.shared.data(for: urlRequest)
+                let (data, response) = try await session.data(for: urlRequest)
                 try Task.checkCancellation()
                 guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                     throw URLError(.badServerResponse)
                 }
                 let result = try JSONDecoder().decode(IPInfo.self, from: data)
-                guard IPv4Address(result.ip) != nil || IPv6Address(result.ip) != nil else {
+                guard result.bogon != true, IPv4Address(result.ip) != nil || IPv6Address(result.ip) != nil else {
                     throw URLError(.cannotParseResponse)
                 }
                 show(result)
@@ -190,31 +204,29 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func show(_ info: IPInfo?) {
         self.info = info
-        let title = info?.city ?? "Offline"
+        let title = info?.placeName ?? "Offline"
         let cityFont = NSFont.menuBarFont(ofSize: 15)
-        if let info {
+        let statusTitle = NSMutableAttributedString()
+        if let countryFlag = info?.flag {
             let flagFont = NSFont.systemFont(ofSize: 19)
-            let statusTitle = NSMutableAttributedString(string: info.flag, attributes: [
+            statusTitle.append(NSAttributedString(string: "\(countryFlag) ", attributes: [
                 .font: flagFont,
                 .baselineOffset: (cityFont.capHeight - flagFont.capHeight) / 2,
-            ])
-            statusTitle.append(NSAttributedString(string: " \(title)", attributes: [.font: cityFont]))
-            item.button?.image = nil
-            item.button?.attributedTitle = statusTitle
-        } else {
-            let globe = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
-            globe?.isTemplate = true
-            item.button?.image = globe
-            item.button?.attributedTitle = NSAttributedString(string: title, attributes: [.font: cityFont])
+            ]))
         }
+        statusTitle.append(NSAttributedString(string: title, attributes: [.font: cityFont]))
+        let globe = info == nil ? NSImage(systemSymbolName: "globe", accessibilityDescription: nil) : nil
+        globe?.isTemplate = true
+        item.button?.image = globe
+        item.button?.attributedTitle = statusTitle
 
-        flag.stringValue = info?.flag ?? "🌐"
+        flag.stringValue = info == nil ? "🌐" : (info?.flag ?? "")
         city.stringValue = title
         details.isHidden = info == nil
         copyItem.isEnabled = info != nil
         copyButton.isEnabled = info != nil
         if let info {
-            location.stringValue = [info.region, info.countryName].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+            location.stringValue = info.locationParts.joined(separator: ", ")
             address.stringValue = info.ip
             organization.stringValue = (info.org ?? "") + (info.isVPN ? " · VPN" : "")
         }

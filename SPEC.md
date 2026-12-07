@@ -35,3 +35,9 @@ Then separator, then: Refresh (⌘R), Open at Login (checkmark, SMAppService.mai
 
 ## Out of scope
 Settings window, preferences, history, maps, analytics, auto-update.
+
+## Round 5 additions (release prep)
+- Universal binary: build arm64 and x86_64 (target macOS 13), `lipo` into one executable, then sign the combined app, then zip. Verify both slices with `lipo -archs`.
+- Missing location: if `ip` is present, never show Offline. Place label = first nonblank of city, region, country full name; else "Location unavailable". IP and Copy keep working.
+- Bogon: if ipinfo returns `"bogon": true`, show the offline/error display and disable Copy.
+- `LICENSE` (MIT, "Copyright (c) 2026 navidzrr") at repo root, and copied into the zip next to the app.
