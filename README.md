@@ -2,7 +2,7 @@
 
 ipglance shows where your public IP is from your macOS menu bar.
 
-<!-- ![ipglance](docs/screenshot.png) -->
+![ipglance](docs/screenshot.png)
 
 ## Features
 
