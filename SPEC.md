@@ -5,9 +5,11 @@ Single file `Sources/main.swift` (AppKit, no dependencies, no Xcode project). A 
 
 ## Menu bar item (chosen design: option B)
 - Normal: country flag + city, e.g. `🇺🇸 Ashburn`. Flag = regional-indicator emoji from the 2-letter country code.
-- VPN/hosting IP (ipinfo `org` contains, case-insensitive: "hosting", "datacamp", "m247", "vpn", "digitalocean",
-  "ovh", "hetzner", "amazon", "google cloud", "microsoft", "linode", "vultr", "choopa"): SF Symbol `lock.shield`
-  (template image) before the flag, then the city: `[lock.shield] 🇺🇸 Ashburn`. The flag always shows.
+- The flag is drawn larger than the city text: attributedTitle, flag at ~17pt, city at the normal menu bar font,
+  flag vertically centered with the text (use baselineOffset if needed). Must not make the menu bar item taller.
+- No icon in the menu bar besides the flag (no lock for VPN). VPN/hosting detection (ipinfo `org` contains,
+  case-insensitive: "hosting", "datacamp", "m247", "vpn", "digitalocean", "ovh", "hetzner", "amazon",
+  "google cloud", "microsoft", "linode", "vultr", "choopa") only adds the " · VPN" suffix in the dropdown.
 - Offline / error: SF Symbol `globe` + "Offline".
 
 ## Dropdown (NSMenu)

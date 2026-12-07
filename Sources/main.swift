@@ -191,15 +191,22 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func show(_ info: IPInfo?) {
         self.info = info
         let title = info?.city ?? "Offline"
-        let image: NSImage?
+        let cityFont = NSFont.menuBarFont(ofSize: 0)
         if let info {
-            image = info.isVPN ? NSImage(systemSymbolName: "lock.shield", accessibilityDescription: "VPN") : nil
+            let flagFont = NSFont.systemFont(ofSize: 17)
+            let statusTitle = NSMutableAttributedString(string: info.flag, attributes: [
+                .font: flagFont,
+                .baselineOffset: (cityFont.capHeight - flagFont.capHeight) / 2,
+            ])
+            statusTitle.append(NSAttributedString(string: " \(title)", attributes: [.font: cityFont]))
+            item.button?.image = nil
+            item.button?.attributedTitle = statusTitle
         } else {
-            image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
+            let globe = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
+            globe?.isTemplate = true
+            item.button?.image = globe
+            item.button?.attributedTitle = NSAttributedString(string: title, attributes: [.font: cityFont])
         }
-        image?.isTemplate = true
-        item.button?.image = image
-        item.button?.title = if let info { "\(info.flag) \(title)" } else { title }
 
         flag.stringValue = info?.flag ?? "🌐"
         city.stringValue = title
