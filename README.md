@@ -8,7 +8,7 @@ ipglance shows where your public IP is from your macOS menu bar.
 
 - See a country flag and city in the menu bar, for example 🇺🇸 Ashburn.
 - Open the dropdown to see your public IP and network organization, or click **Copy** to copy the IP.
-- Refreshes automatically every 5 minutes and when your network changes.
+- Refreshes when your network changes and every 5 minutes by default. Use **Check Every** to change the interval or choose **Only on network change**.
 
 ## Install
 

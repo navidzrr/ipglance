@@ -147,6 +147,12 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let login = SMAppService.mainApp
     private let copyItem = NSMenuItem(title: "Copy IP Address", action: #selector(copyIP), keyEquivalent: "c")
     private let retestItem = NSMenuItem(title: "Retest DNS", action: #selector(retestDNS), keyEquivalent: "t")
+    private let checkEveryMenu = NSMenu(title: "Check Every")
+    private let checkIntervals = [
+        (60, "1 minute"), (120, "2 minutes"), (300, "5 minutes"),
+        (900, "15 minutes"), (1800, "30 minutes"), (3600, "1 hour"),
+        (0, "Only on network change"),
+    ]
     private let loginItem = NSMenuItem(title: "Open at Login", action: #selector(toggleLogin), keyEquivalent: "")
     private let dnsSpinner: NSProgressIndicator = {
         let spinner = NSProgressIndicator()
@@ -163,7 +169,8 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private var hasNetwork = false
     private var lastRequest: ContinuousClock.Instant?
-    private var scheduledRefresh: Task<Void, Never>?
+    private var refreshTimer: Timer?
+    private var scheduledRefresh: (task: Task<Void, Never>, networkTriggered: Bool)?
     private var request: Task<Void, Never>?
     private var info: IPInfo?
     private var menuIsTracking = false
@@ -189,7 +196,31 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         monitor.start(queue: DispatchQueue(label: "io.github.navidzrr.ipglance.network"))
-        let timer = Timer(timeInterval: 300, target: self, selector: #selector(periodicRefresh), userInfo: nil, repeats: true)
+        restartRefreshTimer()
+    }
+
+    @objc private func changeCheckInterval(_ sender: NSMenuItem) {
+        UserDefaults.standard.set(sender.tag, forKey: "checkInterval")
+        restartRefreshTimer()
+    }
+
+    private func restartRefreshTimer() {
+        refreshTimer?.invalidate()
+        refreshTimer = nil
+        if let scheduledRefresh, !scheduledRefresh.networkTriggered {
+            scheduledRefresh.task.cancel()
+            self.scheduledRefresh = nil
+        }
+
+        let stored = UserDefaults.standard.object(forKey: "checkInterval") as? Int
+        let seconds = checkIntervals.first { $0.0 == stored }?.0 ?? 300
+        for option in checkEveryMenu.items {
+            option.state = option.tag == seconds ? .on : .off
+        }
+        guard seconds > 0 else { return }
+        let timer = Timer(timeInterval: TimeInterval(seconds), target: self, selector: #selector(periodicRefresh),
+                          userInfo: nil, repeats: true)
+        refreshTimer = timer
         RunLoop.main.add(timer, forMode: .common)
     }
 
@@ -210,8 +241,8 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func scheduleRefresh(after delay: Duration, networkTriggered: Bool = false) {
-        scheduledRefresh?.cancel()
-        scheduledRefresh = Task {
+        scheduledRefresh?.task.cancel()
+        let task = Task {
             do {
                 try await clock.sleep(for: delay)
                 while hasNetwork, let lastRequest, clock.now - lastRequest < .seconds(30) {
@@ -229,6 +260,7 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 show(nil)
             }
         }
+        scheduledRefresh = (task, networkTriggered)
     }
 
     @objc private func refresh() {
@@ -379,6 +411,14 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         retestItem.target = self
         retestItem.keyEquivalentModifierMask = .command
         menu.addItem(retestItem)
+        for (seconds, title) in checkIntervals {
+            let option = checkEveryMenu.addItem(withTitle: title, action: #selector(changeCheckInterval(_:)), keyEquivalent: "")
+            option.target = self
+            option.tag = seconds
+        }
+        let checkEvery = NSMenuItem(title: "Check Every", action: nil, keyEquivalent: "")
+        checkEvery.submenu = checkEveryMenu
+        menu.addItem(checkEvery)
         loginItem.target = self
         menu.addItem(loginItem)
         menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q").target = NSApp

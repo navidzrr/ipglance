@@ -77,3 +77,11 @@ Settings window, preferences, history, maps, analytics, auto-update.
   "Testing DNS · 1 of 3: getting test ID" → "2 of 3: sending lookups" → "3 of 3: reading results".
 - Each step change updates the open panel in place (same mechanism as the Round 10 fix). Spinner stops and hides on
   success, failure, timeout, or network-change cancellation.
+
+## v0.2.0 revision: choosable check interval
+- New submenu item "Check Every" (above Open at Login) with radio-style checkmarks: 1 minute, 2 minutes, 5 minutes (default),
+  15 minutes, 30 minutes, 1 hour, "Only on network change".
+- Persist the choice in UserDefaults (key "checkInterval", seconds; 0 = only on network change). Applying a choice restarts the
+  repeating timer immediately (invalidate old timer). Network-change refresh and manual Refresh always still work.
+- The 30s minimum spacing for automatic requests stays. DNS test behaviour unchanged (still only after network change / Retest).
+- README: mention the interval option.
