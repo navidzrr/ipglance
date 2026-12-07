@@ -78,7 +78,7 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.networkChanged(isConnected: isConnected)
             }
         }
-        monitor.start(queue: DispatchQueue(label: "io.github.ipglance.network"))
+        monitor.start(queue: DispatchQueue(label: "io.github.navidzrr.ipglance.network"))
         let timer = Timer(timeInterval: 300, target: self, selector: #selector(periodicRefresh), userInfo: nil, repeats: true)
         RunLoop.main.add(timer, forMode: .common)
     }

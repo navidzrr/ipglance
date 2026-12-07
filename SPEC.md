@@ -28,7 +28,7 @@ Then separator, then: Refresh (⌘R), Open at Login (checkmark, SMAppService.mai
 
 ## Build
 - `build.sh`: `swiftc -O` into `build/ipglance.app` (Contents/MacOS/ipglance + Info.plist: LSUIElement=true,
-  CFBundleIdentifier io.github.ipglance, CFBundleName ipglance, CFBundleShortVersionString 0.1.0,
+  CFBundleIdentifier io.github.navidzrr.ipglance, CFBundleName ipglance, CFBundleShortVersionString 0.1.1,
   LSMinimumSystemVersion 13.0), ad-hoc sign (`codesign -s - --force`), zip to `build/ipglance.zip`.
 - Sandboxed agents: pass `-module-cache-path build/.cache` so swiftc writes only inside the repo.
 - `build/` is gitignored. Agents never run git write commands; the lead commits.
