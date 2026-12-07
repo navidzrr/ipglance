@@ -7,7 +7,7 @@ Single file `Sources/main.swift` (AppKit, no dependencies, no Xcode project). A 
 - Normal: country flag + city, e.g. `🇺🇸 Ashburn`. Flag = regional-indicator emoji from the 2-letter country code.
 - VPN/hosting IP (ipinfo `org` contains, case-insensitive: "hosting", "datacamp", "m247", "vpn", "digitalocean",
   "ovh", "hetzner", "amazon", "google cloud", "microsoft", "linode", "vultr", "choopa"): SF Symbol `lock.shield`
-  (template image) before the city instead of the flag.
+  (template image) before the flag, then the city: `[lock.shield] 🇺🇸 Ashburn`. The flag always shows.
 - Offline / error: SF Symbol `globe` + "Offline".
 
 ## Dropdown (NSMenu)

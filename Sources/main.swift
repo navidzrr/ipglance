@@ -199,7 +199,7 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         image?.isTemplate = true
         item.button?.image = image
-        item.button?.title = if let info, !info.isVPN { "\(info.flag) \(title)" } else { title }
+        item.button?.title = if let info { "\(info.flag) \(title)" } else { title }
 
         flag.stringValue = info?.flag ?? "🌐"
         city.stringValue = title
