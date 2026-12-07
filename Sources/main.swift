@@ -256,14 +256,12 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func retestDNS() {
         guard hasNetwork, !dnsTestPending, let info, info.isVPN else { return }
         if case .running = dnsState { return }
-        menu.cancelTracking()
         startDNSTest(for: info)
     }
 
     private func startDNSTest(for info: IPInfo) {
         stopDNSTest()
-        dnsState = .running
-        renderStatusItem()
+        publishDNSState(.running)
 
         let probesCancelled = OSAllocatedUnfairLock(initialState: false)
         dnsProbesCancelled = probesCancelled
@@ -277,10 +275,10 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             probesCancelled.withLock { $0 = true }
             dnsTest?.cancel()
-            dnsState = .failed
-            renderStatusItem()
+            publishDNSState(.failed)
         }
         dnsTest = Task {
+            let state: DNSState
             do {
                 let idData = try await dnsData(from: URL(string: "https://bash.ws/id")!)
                 let id = String(decoding: idData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -300,14 +298,21 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
                 try Task.checkCancellation()
                 guard clock.now < deadline else { throw URLError(.timedOut) }
-                dnsState = .done(DNSResult(entries: entries, vpnCountry: info.country))
+                state = .done(DNSResult(entries: entries, vpnCountry: info.country))
             } catch {
                 guard !Task.isCancelled else { return }
-                dnsState = .failed
+                state = .failed
             }
             dnsTimeout?.cancel()
-            renderStatusItem()
+            publishDNSState(state)
         }
+    }
+
+    private func publishDNSState(_ state: DNSState) {
+        dnsState = state
+        renderStatusItem()
+        updateMenuPanel()
+        if menuIsTracking { menu.itemChanged(copyItem) }
     }
 
     private func dnsData(from url: URL) async throws -> Data {
@@ -363,7 +368,7 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if connectionChanged, menuIsTracking { menu.cancelTracking() }
     }
 
-    private func menuPanel() -> NSView {
+    private func updateMenuPanel() {
         let flag = NSTextField(labelWithString: info == nil ? "🌐" : (info?.flag ?? ""))
         flag.font = .systemFont(ofSize: 32)
         let city = NSTextField(labelWithString: info?.placeName ?? "Offline")
@@ -376,7 +381,6 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         stack.spacing = 4
         stack.translatesAutoresizingMaskIntoConstraints = false
 
-        retestItem.isHidden = true
         if let info {
             let location = menuLabel(info.locationParts.joined(separator: ", "))
             if !location.stringValue.isEmpty { stack.addArrangedSubview(location) }
@@ -390,10 +394,12 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let organization = (info.org ?? "") + (info.isVPN ? " · VPN" : "")
             if !organization.isEmpty { stack.addArrangedSubview(menuLabel(organization)) }
             addDNSDetails(to: stack, isVPN: info.isVPN)
+        } else {
+            retestItem.isHidden = true
+            retestItem.isEnabled = false
         }
-        retestItem.isEnabled = !retestItem.isHidden
-
-        let panel = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 0))
+        let panel = copyItem.view ?? NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 0))
+        panel.subviews.first?.removeFromSuperview()
         panel.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 16),
@@ -406,7 +412,7 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         panel.layoutSubtreeIfNeeded()
         panel.setFrameSize(NSSize(width: panel.frame.width, height: ceil(stack.frame.height) + 20))
-        return panel
+        if copyItem.view == nil { copyItem.view = panel }
     }
 
     private func menuLabel(_ text: String, width: CGFloat = 288) -> NSTextField {
@@ -439,7 +445,7 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             status = "DNS: test unavailable"
             canRetest = true
         }
-        let statusLabel = menuLabel(status, width: canRetest ? 216 : 288)
+        let statusLabel = menuLabel(status, width: isVPN ? 216 : 288)
         if let result {
             let title = NSMutableAttributedString(string: status, attributes: [
                 .font: NSFont.systemFont(ofSize: NSFont.systemFontSize),
@@ -449,14 +455,16 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             title.addAttribute(.foregroundColor, value: symbolColor, range: NSRange(location: 0, length: 1))
             statusLabel.attributedStringValue = title
         }
-        if canRetest {
+        if isVPN {
             let retest = NSButton(title: "Retest", target: self, action: #selector(retestDNS))
             retest.bezelStyle = .rounded
+            retest.isEnabled = canRetest
             stack.addArrangedSubview(NSStackView(views: [statusLabel, retest]))
         } else {
             stack.addArrangedSubview(statusLabel)
         }
-        retestItem.isHidden = !canRetest
+        retestItem.isHidden = !isVPN
+        retestItem.isEnabled = canRetest
 
         guard let result else { return }
         stack.addArrangedSubview(menuLabel(result.summary))
@@ -536,9 +544,8 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        // AppKit only supports resizing a custom menu view before tracking.
         guard !menuIsTracking else { return }
-        copyItem.view = menuPanel()
+        updateMenuPanel()
         copyItem.representedObject = info?.ip
         copyItem.isEnabled = info != nil
         updateLoginItem()
