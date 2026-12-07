@@ -70,3 +70,10 @@ Settings window, preferences, history, maps, analytics, auto-update.
 - Server list: one row per DNS server: IP (monospaced) left, "<org> · <country_name>" right (secondary).
   Max 5 rows, then "+<N> more". Rows in a different country than the VPN IP are systemRed.
 - The custom view's height fits its content exactly: no empty space for unused rows (fix the current gap).
+
+## v0.2.0 revision: DNS test progress
+- While running, the DNS status line shows a small indeterminate NSProgressIndicator (spinning style, controlSize .small,
+  usesThreadedAnimation = true so it animates during menu tracking) followed by the real step:
+  "Testing DNS · 1 of 3: getting test ID" → "2 of 3: sending lookups" → "3 of 3: reading results".
+- Each step change updates the open panel in place (same mechanism as the Round 10 fix). Spinner stops and hides on
+  success, failure, timeout, or network-change cancellation.

@@ -117,8 +117,14 @@ private struct DNSResult {
     }
 }
 
+private enum DNSProgress: String {
+    case gettingID = "Testing DNS · 1 of 3: getting test ID"
+    case sendingLookups = "2 of 3: sending lookups"
+    case readingResults = "3 of 3: reading results"
+}
+
 private enum DNSState {
-    case idle, running, done(DNSResult), failed
+    case idle, running(DNSProgress), done(DNSResult), failed
 }
 
 @MainActor
@@ -142,6 +148,18 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let copyItem = NSMenuItem(title: "Copy IP Address", action: #selector(copyIP), keyEquivalent: "c")
     private let retestItem = NSMenuItem(title: "Retest DNS", action: #selector(retestDNS), keyEquivalent: "t")
     private let loginItem = NSMenuItem(title: "Open at Login", action: #selector(toggleLogin), keyEquivalent: "")
+    private let dnsSpinner: NSProgressIndicator = {
+        let spinner = NSProgressIndicator()
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isIndeterminate = true
+        spinner.usesThreadedAnimation = true
+        spinner.isDisplayedWhenStopped = false
+        spinner.isHidden = true
+        spinner.widthAnchor.constraint(equalToConstant: 16).isActive = true
+        spinner.heightAnchor.constraint(equalToConstant: 16).isActive = true
+        return spinner
+    }()
 
     private var hasNetwork = false
     private var lastRequest: ContinuousClock.Instant?
@@ -251,6 +269,7 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         dnsTest?.cancel()
         dnsTimeout?.cancel()
         dnsState = .idle
+        stopDNSSpinner()
     }
 
     @objc private func retestDNS() {
@@ -261,7 +280,7 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func startDNSTest(for info: IPInfo) {
         stopDNSTest()
-        publishDNSState(.running)
+        publishDNSState(.running(.gettingID))
 
         let probesCancelled = OSAllocatedUnfairLock(initialState: false)
         dnsProbesCancelled = probesCancelled
@@ -287,9 +306,11 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 else { throw URLError(.cannotParseResponse) }
                 try Task.checkCancellation()
                 guard clock.now < deadline else { throw URLError(.timedOut) }
+                publishDNSState(.running(.sendingLookups))
                 await resolveDNSProbes(id: id, before: deadline, cancelled: probesCancelled)
                 try Task.checkCancellation()
                 guard clock.now < deadline else { throw URLError(.timedOut) }
+                publishDNSState(.running(.readingResults))
                 let url = URL(string: "https://bash.ws/dnsleak/test/\(id)?json")!
                 let data = try await dnsData(from: url)
                 let entries = try JSONDecoder().decode([DNSResolver].self, from: data)
@@ -313,6 +334,11 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         renderStatusItem()
         updateMenuPanel()
         if menuIsTracking { menu.itemChanged(copyItem) }
+    }
+
+    private func stopDNSSpinner() {
+        dnsSpinner.stopAnimation(nil)
+        dnsSpinner.isHidden = true
     }
 
     private func dnsData(from url: URL) async throws -> Data {
@@ -413,6 +439,11 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel.layoutSubtreeIfNeeded()
         panel.setFrameSize(NSSize(width: panel.frame.width, height: ceil(stack.frame.height) + 20))
         if copyItem.view == nil { copyItem.view = panel }
+        if case .running = dnsState {
+            dnsSpinner.startAnimation(nil)
+        } else {
+            stopDNSSpinner()
+        }
     }
 
     private func menuLabel(_ text: String, width: CGFloat = 288) -> NSTextField {
@@ -432,9 +463,9 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             result = nil
             status = isVPN ? "DNS: not tested" : "DNS: no VPN detected"
             canRetest = isVPN && hasNetwork && !dnsTestPending
-        case .running:
+        case .running(let progress):
             result = nil
-            status = "DNS: testing…"
+            status = progress.rawValue
             canRetest = false
         case .done(let completed):
             result = completed
@@ -445,7 +476,17 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             status = "DNS: test unavailable"
             canRetest = true
         }
-        let statusLabel = menuLabel(status, width: isVPN ? 216 : 288)
+        let statusLabel: NSTextField
+        var statusViews: [NSView] = []
+        if case .running = dnsState {
+            statusLabel = menuLabel(status, width: 192)
+            statusLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            dnsSpinner.isHidden = false
+            statusViews.append(dnsSpinner)
+        } else {
+            statusLabel = menuLabel(status, width: isVPN ? 216 : 288)
+        }
+        statusViews.append(statusLabel)
         if let result {
             let title = NSMutableAttributedString(string: status, attributes: [
                 .font: NSFont.systemFont(ofSize: NSFont.systemFontSize),
@@ -459,7 +500,8 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let retest = NSButton(title: "Retest", target: self, action: #selector(retestDNS))
             retest.bezelStyle = .rounded
             retest.isEnabled = canRetest
-            stack.addArrangedSubview(NSStackView(views: [statusLabel, retest]))
+            statusViews.append(retest)
+            stack.addArrangedSubview(NSStackView(views: statusViews))
         } else {
             stack.addArrangedSubview(statusLabel)
         }
