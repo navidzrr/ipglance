@@ -43,12 +43,13 @@ private struct IPInfo: Decodable {
 
 private struct DNSResolver: Decodable {
     let type: String
+    let ip: String?
     let country: String?
     let countryName: String?
     let provider: String?
 
     private enum CodingKeys: String, CodingKey {
-        case type, country, org, asn
+        case type, ip, country, org, asn
         case countryName = "country_name"
     }
 
@@ -56,31 +57,63 @@ private struct DNSResolver: Decodable {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         type = try fields.decode(String.self, forKey: .type)
         // bash.ws may send false for unavailable metadata.
-        country = try? fields.decode(String.self, forKey: .country)
-        countryName = try? fields.decode(String.self, forKey: .countryName)
+        ip = nonblank(try? fields.decode(String.self, forKey: .ip))
+        country = nonblank(try? fields.decode(String.self, forKey: .country))?.uppercased()
+        countryName = nonblank(try? fields.decode(String.self, forKey: .countryName))
         provider = nonblank(try? fields.decode(String.self, forKey: .org))
             ?? nonblank(try? fields.decode(String.self, forKey: .asn))
     }
+
+    var displayCountry: String { countryName ?? country ?? "Unknown country" }
+    var displayProvider: String { provider ?? "Unknown organization" }
 }
 
 private struct DNSResult {
-    let matches: Bool
-    let rows: [String]
+    let resolvers: [DNSResolver]
+    let vpnCountry: String?
+    let testedAt = Date()
 
     init(entries: [DNSResolver], vpnCountry: String?) {
-        let resolvers = entries.filter { $0.type == "dns" }
-        let country = vpnCountry?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        matches = country?.isEmpty == false && !resolvers.isEmpty && resolvers.allSatisfy {
-            $0.country?.uppercased() == country
-        }
-        let groups = Dictionary(grouping: resolvers) { $0.provider ?? "Unknown organization" }
-        rows = groups.sorted { lhs, rhs in
-            if lhs.value.count == rhs.value.count { return lhs.key < rhs.key }
-            return lhs.value.count > rhs.value.count
-        }.prefix(3).map { org, entries in
-            let countries = Set(entries.map { $0.countryName ?? $0.country ?? "Unknown country" })
-            return "\(org) · \(countries.sorted().joined(separator: ", ")) (\(entries.count))"
-        }
+        resolvers = entries.filter { $0.type == "dns" }
+        self.vpnCountry = nonblank(vpnCountry)?.uppercased()
+    }
+
+    func isMismatch(_ resolver: DNSResolver) -> Bool {
+        vpnCountry == nil || resolver.country != vpnCountry
+    }
+
+    var matches: Bool {
+        !resolvers.isEmpty && !resolvers.contains(where: isMismatch)
+    }
+
+    var status: String {
+        if matches { return "✓ No leak" }
+        let mismatches = resolvers.filter(isMismatch)
+        let count = serverCount(mismatches.count)
+        let places = countries(in: mismatches)
+        return places.isEmpty ? "✗ Leak: \(count)" : "✗ Leak: \(count) in \(places.joined(separator: ", "))"
+    }
+
+    var summary: String {
+        let count = serverCount(resolvers.count)
+        guard !resolvers.isEmpty else { return count }
+        let places = countries(in: resolvers)
+        let location = places.count == 1 ? "all in \(places[0])" : "\(places.count) countries"
+        let providers = Set(resolvers.map(\.displayProvider)).sorted()
+        let listed = providers.prefix(2).joined(separator: ", ")
+        let remaining = providers.count > 2 ? " +\(providers.count - 2)" : ""
+        return "\(count) · \(location) · \(listed)\(remaining)"
+    }
+
+    private func serverCount(_ count: Int) -> String {
+        "\(count) \(count == 1 ? "server" : "servers")"
+    }
+
+    private func countries(in entries: [DNSResolver]) -> [String] {
+        let groups = Dictionary(grouping: entries) { $0.country ?? $0.displayCountry }
+        return groups.map { code, entries in
+            entries.compactMap(\.countryName).min() ?? code
+        }.sorted()
     }
 }
 
@@ -90,6 +123,17 @@ private enum DNSState {
 
 @MainActor
 private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private static let menuSecondary = NSColor(name: nil) { appearance in
+        let gray: CGFloat = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? 0.82 : 0.24
+        return NSColor(srgbRed: gray, green: gray, blue: gray, alpha: 1)
+    }
+    private static let menuMismatch = NSColor(name: nil) { appearance in
+        if appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua {
+            return NSColor(srgbRed: 1, green: 0.66, blue: 0.69, alpha: 1)
+        }
+        return NSColor(srgbRed: 0.55, green: 0.10, blue: 0.16, alpha: 1)
+    }
+
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = NSMenu()
     private let monitor = NWPathMonitor()
@@ -99,22 +143,12 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let retestItem = NSMenuItem(title: "Retest DNS", action: #selector(retestDNS), keyEquivalent: "t")
     private let loginItem = NSMenuItem(title: "Open at Login", action: #selector(toggleLogin), keyEquivalent: "")
 
-    private let flag = NSTextField(labelWithString: "")
-    private let city = NSTextField(labelWithString: "")
-    private let location = NSTextField(labelWithString: "")
-    private let address = NSTextField(wrappingLabelWithString: "")
-    private let organization = NSTextField(labelWithString: "")
-    private let copyButton = NSButton(title: "Copy", target: nil, action: #selector(copyIP))
-    private let details = NSStackView()
-    private let dnsLabel = NSTextField(labelWithString: "")
-    private let dnsRows = NSStackView()
-    private let retestButton = NSButton(title: "Retest", target: nil, action: #selector(retestDNS))
-
     private var hasNetwork = false
     private var lastRequest: ContinuousClock.Instant?
     private var scheduledRefresh: Task<Void, Never>?
     private var request: Task<Void, Never>?
     private var info: IPInfo?
+    private var menuIsTracking = false
     private var dnsState = DNSState.idle
     private var dnsTestPending = false
     private var dnsTest: Task<Void, Never>?
@@ -146,7 +180,8 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         request?.cancel()
         dnsTestPending = isConnected
         stopDNSTest()
-        renderDNS()
+        renderStatusItem()
+        if menuIsTracking { menu.cancelTracking() }
         scheduleRefresh(after: .seconds(2), networkTriggered: true)
     }
 
@@ -201,7 +236,7 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let shouldTest = canStartDNSTest && dnsTestPending && result.isVPN
                 dnsTestPending = false
                 show(result)
-                if shouldTest { retestDNS() }
+                if shouldTest { startDNSTest(for: result) }
             } catch {
                 if !Task.isCancelled {
                     show(nil)
@@ -220,9 +255,15 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func retestDNS() {
         guard hasNetwork, !dnsTestPending, let info, info.isVPN else { return }
+        if case .running = dnsState { return }
+        menu.cancelTracking()
+        startDNSTest(for: info)
+    }
+
+    private func startDNSTest(for info: IPInfo) {
         stopDNSTest()
         dnsState = .running
-        renderDNS()
+        renderStatusItem()
 
         let probesCancelled = OSAllocatedUnfairLock(initialState: false)
         dnsProbesCancelled = probesCancelled
@@ -237,7 +278,7 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             probesCancelled.withLock { $0 = true }
             dnsTest?.cancel()
             dnsState = .failed
-            renderDNS()
+            renderStatusItem()
         }
         dnsTest = Task {
             do {
@@ -265,7 +306,7 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 dnsState = .failed
             }
             dnsTimeout?.cancel()
-            renderDNS()
+            renderStatusItem()
         }
     }
 
@@ -299,61 +340,8 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func buildMenu() {
-        flag.font = .systemFont(ofSize: 32)
-        city.font = .systemFont(ofSize: 22, weight: .semibold)
-        location.textColor = .secondaryLabelColor
-        address.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
-        organization.textColor = .secondaryLabelColor
-        address.lineBreakMode = .byCharWrapping
-        address.preferredMaxLayoutWidth = 220
-        address.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        for label in [city, location, organization] {
-            label.lineBreakMode = .byTruncatingTail
-            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        }
-
-        copyButton.target = self
-        copyButton.bezelStyle = .rounded
-        let ipRow = NSStackView(views: [address, copyButton])
-        ipRow.spacing = 8
-
-        dnsLabel.textColor = .secondaryLabelColor
-        dnsLabel.lineBreakMode = .byTruncatingTail
-        dnsLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        retestButton.target = self
-        retestButton.bezelStyle = .rounded
-        let dnsSummary = NSStackView(views: [dnsLabel, retestButton])
-        dnsRows.orientation = .vertical
-        dnsRows.alignment = .leading
-        dnsRows.spacing = 4
-
-        details.orientation = .vertical
-        details.alignment = .leading
-        details.spacing = 4
-        for view in [location, ipRow, organization, dnsSummary, dnsRows] {
-            details.addArrangedSubview(view)
-            view.widthAnchor.constraint(lessThanOrEqualTo: details.widthAnchor).isActive = true
-        }
-
-        let panel = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 260))
-        let stack = NSStackView(views: [flag, city, details])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 4
-        stack.detachesHiddenViews = false
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        panel.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -16),
-            stack.topAnchor.constraint(equalTo: panel.topAnchor, constant: 10),
-            city.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor),
-            details.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor),
-        ])
-
         copyItem.target = self
         copyItem.keyEquivalentModifierMask = .command
-        copyItem.view = panel
         menu.addItem(copyItem)
         menu.addItem(.separator())
         menu.addItem(withTitle: "Refresh", action: #selector(refresh), keyEquivalent: "r").target = self
@@ -366,63 +354,144 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func show(_ info: IPInfo?) {
-        if self.info?.ip != info?.ip || self.info?.country != info?.country || self.info?.isVPN != info?.isVPN {
-            stopDNSTest()
-        }
+        let connectionChanged = self.info?.ip != info?.ip
+            || self.info?.country != info?.country
+            || self.info?.isVPN != info?.isVPN
+        if connectionChanged { stopDNSTest() }
         self.info = info
-        let title = info?.placeName ?? "Offline"
-        flag.stringValue = info == nil ? "🌐" : (info?.flag ?? "")
-        city.stringValue = title
-        details.isHidden = info == nil
-        copyItem.isEnabled = info != nil
-        copyButton.isEnabled = info != nil
-        if let info {
-            location.stringValue = info.locationParts.joined(separator: ", ")
-            address.stringValue = info.ip
-            organization.stringValue = (info.org ?? "") + (info.isVPN ? " · VPN" : "")
-        }
-        renderDNS()
+        renderStatusItem()
+        if connectionChanged, menuIsTracking { menu.cancelTracking() }
     }
 
-    private func renderDNS() {
-        let isVPN = info?.isVPN == true
+    private func menuPanel() -> NSView {
+        let flag = NSTextField(labelWithString: info == nil ? "🌐" : (info?.flag ?? ""))
+        flag.font = .systemFont(ofSize: 32)
+        let city = NSTextField(labelWithString: info?.placeName ?? "Offline")
+        city.font = .systemFont(ofSize: 22, weight: .semibold)
+        city.lineBreakMode = .byTruncatingTail
+
+        let stack = NSStackView(views: flag.stringValue.isEmpty ? [city] : [flag, city])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 4
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        retestItem.isHidden = true
+        if let info {
+            let location = menuLabel(info.locationParts.joined(separator: ", "))
+            if !location.stringValue.isEmpty { stack.addArrangedSubview(location) }
+            let address = menuLabel(info.ip, width: 220)
+            address.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+            address.textColor = .labelColor
+            address.lineBreakMode = .byCharWrapping
+            let copy = NSButton(title: "Copy", target: self, action: #selector(copyIP))
+            copy.bezelStyle = .rounded
+            stack.addArrangedSubview(NSStackView(views: [address, copy]))
+            let organization = (info.org ?? "") + (info.isVPN ? " · VPN" : "")
+            if !organization.isEmpty { stack.addArrangedSubview(menuLabel(organization)) }
+            addDNSDetails(to: stack, isVPN: info.isVPN)
+        }
+        retestItem.isEnabled = !retestItem.isHidden
+
+        let panel = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 0))
+        panel.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -16),
+            stack.topAnchor.constraint(equalTo: panel.topAnchor, constant: 10),
+        ])
+        for view in stack.arrangedSubviews {
+            view.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
+            view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
+        panel.layoutSubtreeIfNeeded()
+        panel.setFrameSize(NSSize(width: panel.frame.width, height: ceil(stack.frame.height) + 20))
+        return panel
+    }
+
+    private func menuLabel(_ text: String, width: CGFloat = 288) -> NSTextField {
+        let label = NSTextField(wrappingLabelWithString: text)
+        label.preferredMaxLayoutWidth = width
+        label.textColor = Self.menuSecondary
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return label
+    }
+
+    private func addDNSDetails(to stack: NSStackView, isVPN: Bool) {
+        let status: String
         let result: DNSResult?
+        let canRetest: Bool
         switch dnsState {
         case .idle:
             result = nil
-            dnsLabel.stringValue = isVPN ? "DNS: not tested" : "DNS: no VPN detected"
-            retestButton.isHidden = !isVPN || !hasNetwork || dnsTestPending
+            status = isVPN ? "DNS: not tested" : "DNS: no VPN detected"
+            canRetest = isVPN && hasNetwork && !dnsTestPending
         case .running:
             result = nil
-            dnsLabel.stringValue = "DNS: testing…"
-            retestButton.isHidden = true
+            status = "DNS: testing…"
+            canRetest = false
         case .done(let completed):
             result = completed
-            dnsLabel.stringValue = completed.matches ? "DNS: same country as VPN" : "DNS: different country from VPN"
-            retestButton.isHidden = false
+            status = completed.status
+            canRetest = true
         case .failed:
             result = nil
-            dnsLabel.stringValue = "DNS: test unavailable"
-            retestButton.isHidden = false
+            status = "DNS: test unavailable"
+            canRetest = true
         }
-        retestItem.isHidden = retestButton.isHidden
-        retestItem.isEnabled = !retestButton.isHidden
+        let statusLabel = menuLabel(status, width: canRetest ? 216 : 288)
+        if let result {
+            let title = NSMutableAttributedString(string: status, attributes: [
+                .font: NSFont.systemFont(ofSize: NSFont.systemFontSize),
+                .foregroundColor: NSColor.labelColor,
+            ])
+            let symbolColor: NSColor = result.matches ? .systemGreen : .systemRed
+            title.addAttribute(.foregroundColor, value: symbolColor, range: NSRange(location: 0, length: 1))
+            statusLabel.attributedStringValue = title
+        }
+        if canRetest {
+            let retest = NSButton(title: "Retest", target: self, action: #selector(retestDNS))
+            retest.bezelStyle = .rounded
+            stack.addArrangedSubview(NSStackView(views: [statusLabel, retest]))
+        } else {
+            stack.addArrangedSubview(statusLabel)
+        }
+        retestItem.isHidden = !canRetest
 
-        for row in dnsRows.arrangedSubviews {
-            row.removeFromSuperview()
+        guard let result else { return }
+        stack.addArrangedSubview(menuLabel(result.summary))
+        let now = Date()
+        let relative = abs(now.timeIntervalSince(result.testedAt)) < 1
+            ? "just now"
+            : RelativeDateTimeFormatter().localizedString(for: result.testedAt, relativeTo: now)
+        let tested = menuLabel("Tested \(relative)")
+        tested.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        stack.addArrangedSubview(tested)
+
+        for resolver in result.resolvers.prefix(5) {
+            let ip = menuLabel(resolver.ip ?? "Unknown IP", width: 152)
+            ip.font = .monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+            ip.textColor = .labelColor
+            ip.lineBreakMode = .byCharWrapping
+            let metadata = menuLabel("\(resolver.displayProvider) · \(resolver.displayCountry)", width: 128)
+            metadata.alignment = .right
+            metadata.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            if result.isMismatch(resolver) {
+                ip.textColor = Self.menuMismatch
+                metadata.textColor = Self.menuMismatch
+            }
+            let row = NSStackView(views: [ip, metadata])
+            row.alignment = .firstBaseline
+            row.widthAnchor.constraint(equalToConstant: 288).isActive = true
+            stack.addArrangedSubview(row)
         }
-        for text in result?.rows ?? [] {
-            let label = NSTextField(labelWithString: text)
-            label.textColor = .secondaryLabelColor
-            label.lineBreakMode = .byTruncatingTail
-            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            dnsRows.addArrangedSubview(label)
-            label.widthAnchor.constraint(lessThanOrEqualTo: dnsRows.widthAnchor).isActive = true
+        if result.resolvers.count > 5 {
+            stack.addArrangedSubview(menuLabel("+\(result.resolvers.count - 5) more"))
         }
-        renderStatusItem(result: result)
     }
 
-    private func renderStatusItem(result: DNSResult?) {
+    private func renderStatusItem() {
+        let result: DNSResult? = if case .done(let completed) = dnsState { completed } else { nil }
         let title = info?.placeName ?? "Offline"
         let cityFont = NSFont.menuBarFont(ofSize: 15)
         let statusTitle = NSMutableAttributedString()
@@ -460,14 +529,27 @@ private final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func copyIP() {
-        guard let info else { return }
+        guard info != nil, let ip = copyItem.representedObject as? String else { return }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(info.ip, forType: .string)
+        NSPasteboard.general.setString(ip, forType: .string)
         menu.cancelTracking()
     }
 
-    func menuWillOpen(_ menu: NSMenu) {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        // AppKit only supports resizing a custom menu view before tracking.
+        guard !menuIsTracking else { return }
+        copyItem.view = menuPanel()
+        copyItem.representedObject = info?.ip
+        copyItem.isEnabled = info != nil
         updateLoginItem()
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        menuIsTracking = true
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        menuIsTracking = false
     }
 
     private func updateLoginItem() {

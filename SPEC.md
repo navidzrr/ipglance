@@ -61,3 +61,12 @@ Settings window, preferences, history, maps, analytics, auto-update.
 - Accessibility: status item accessibilityLabel includes "DNS matches VPN country" / "DNS differs from VPN country".
 - README privacy: add "When a VPN is detected, a DNS test contacts bash.ws."
 - Version 0.2.0.
+
+## v0.2.0 revision: DNS results detail (replaces the "Done" dropdown rows above)
+- Status line (primary label color, not gray): green check "✓ No leak" (systemGreen symbol) or red "✗ Leak: <n> server(s) in
+  <other countries, comma-joined>" (systemRed). Retest button stays on this line.
+- Summary line (secondary): "<n> servers · all in <country>" (or "· <k> countries") "· <orgs, comma-joined, max 2 then '+N'>".
+- "Tested <relative time>" (secondary, small), via RelativeDateTimeFormatter, recomputed each time the menu opens.
+- Server list: one row per DNS server: IP (monospaced) left, "<org> · <country_name>" right (secondary).
+  Max 5 rows, then "+<N> more". Rows in a different country than the VPN IP are systemRed.
+- The custom view's height fits its content exactly: no empty space for unused rows (fix the current gap).
